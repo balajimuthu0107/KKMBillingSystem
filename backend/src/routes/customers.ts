@@ -137,9 +137,10 @@ router.put('/:id', async (req: Request, res: Response) => {
         updated = await Customer.findByIdAndUpdate(id, updateFields, { new: true });
       }
       if (!updated && (name || updateFields.name)) {
-        const queryName = updateFields.name || String(name).trim();
+        const queryName = (updateFields.name || String(name)).trim();
+        const pureName = queryName.split(' - ')[0].trim();
         updated = await Customer.findOneAndUpdate(
-          { name: queryName },
+          { $or: [{ name: queryName }, { name: pureName }] },
           updateFields,
           { new: true }
         );

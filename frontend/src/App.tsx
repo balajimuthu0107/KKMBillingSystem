@@ -549,8 +549,10 @@ function App() {
     }
   };
 
-  const formatCurrency = (num: number) => {
-    return num.toLocaleString('en-IN');
+  const formatCurrency = (num: any) => {
+    const val = Number(num);
+    if (isNaN(val)) return '0';
+    return val.toLocaleString('en-IN');
   };
 
   const resolveCustomerKey = (inputKey: string): string | null => {
@@ -1032,19 +1034,19 @@ function App() {
 
             {/* Previous Balance Row */}
             <tr>
-              <td colSpan={4} className="text-right font-bold" style={{ color: 'blue' }}>முன் பாக்கி =&gt;</td>
+              <td colSpan={4} className="text-right font-bold" style={{ color: '#0b4b8a' }}>முன் பாக்கி (Old Balance) =&gt;</td>
               <td className="font-bold" style={{ textAlign: 'right' }}>{formatCurrency(Number(prevBalance) || 0)}</td>
             </tr>
 
             {/* Subtotal Row */}
             <tr>
-              <td colSpan={4}></td>
+              <td colSpan={4} className="text-right font-bold" style={{ color: '#0b4b8a' }}>மொத்தம் (Total) =&gt;</td>
               <td className="font-bold" style={{ textAlign: 'right' }}>{formatCurrency(subTotal)}</td>
             </tr>
 
             {/* Advance Row */}
             <tr>
-              <td colSpan={4} className="text-right font-bold" style={{ color: 'blue' }}>Advance (வரவு) =&gt;</td>
+              <td colSpan={4} className="text-right font-bold" style={{ color: '#0b4b8a' }}>Advance (வரவு) =&gt;</td>
               <td className="font-bold" style={{ textAlign: 'right' }}>{formatCurrency(Number(advance) || 0)}</td>
             </tr>
 
@@ -1061,8 +1063,8 @@ function App() {
               <td className="font-bold" style={{ textAlign: 'right' }}>{formatCurrency(Number(advance) || 0)}</td>
             </tr>
             <tr>
-              <td colSpan={3} className="font-bold">Balance</td>
-              <td className="font-bold" style={{ textAlign: 'right' }}>{formatCurrency(finalBalance)}</td>
+              <td colSpan={3} className="font-bold" style={{ color: '#842029' }}>Balance (மீதி பாக்கி)</td>
+              <td className="font-bold" style={{ textAlign: 'right', color: '#842029' }}>{formatCurrency(finalBalance)}</td>
             </tr>
           </tbody>
         </table>

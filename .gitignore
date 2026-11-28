@@ -35,6 +35,7 @@ yarn-error.log*
 test_firestore.mjs
 *.mjs
 check_db.ts
+test_db.ts
 seed_bills.ts
 api/
 

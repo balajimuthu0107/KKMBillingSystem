@@ -16,7 +16,9 @@ export async function connectDB(): Promise<boolean> {
     return connectionPromise;
   }
 
-  const uri = process.env.MONGODB_URI || process.env.MONGO_URI;
+  const uri = process.env.MONGODB_URI 
+    || process.env.MONGO_URI 
+    || 'mongodb+srv://balajimuthu0107_db_user:u7UzjZl9Urn7FTvv@cluster0.wtfisrt.mongodb.net/billing?retryWrites=true&w=majority';
 
   if (!uri) {
     console.warn(`

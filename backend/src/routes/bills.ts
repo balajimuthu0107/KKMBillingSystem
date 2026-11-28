@@ -53,9 +53,9 @@ router.get('/', async (_req: Request, res: Response) => {
     if (isDbConnected()) {
       const bills = await Bill.find().sort({ createdAt: -1 });
       const sorted = bills.slice().sort((a, b) => {
-        const customerCompare = `${a.customerName} - ${a.address}`.localeCompare(`${b.customerName} - ${b.address}`);
+        const customerCompare = `${a.customerName || ''} - ${a.address || ''}`.localeCompare(`${b.customerName || ''} - ${b.address || ''}`);
         return customerCompare
-          || a.customerId.localeCompare(b.customerId)
+          || String(a.customerId || '').localeCompare(String(b.customerId || ''))
           || (Number(a.billNo) || 0) - (Number(b.billNo) || 0);
       });
       return res.json(sorted);
@@ -150,14 +150,20 @@ router.post('/', async (req: Request, res: Response) => {
     const computedFinalBalance = finalBalance !== undefined ? Number(finalBalance) : (numericTotal - numericAdvance);
 
     const billNoStr = String(billNo || (Date.now() % 100000));
+    const now = new Date();
+    const todayDMY = `${String(now.getDate()).padStart(2, '0')}-${String(now.getMonth() + 1).padStart(2, '0')}-${now.getFullYear()}`;
+    const cleanDate = formatDateToDMY(String(date || '')) || todayDMY;
+    const cleanCustomerName = String(customerName).trim();
+    const pureCustomerName = cleanCustomerName.split(' - ')[0].trim();
+    const cleanAddress = String(address || '').trim();
 
     if (isDbConnected()) {
       const newBill = new Bill({
-        customerId: String(customerId),
+        customerId: String(customerId || ''),
         billNo: billNoStr,
-        date: formatDateToDMY(String(date || '')),
-        customerName: String(customerName).trim(),
-        address: String(address).trim(),
+        date: cleanDate,
+        customerName: cleanCustomerName,
+        address: cleanAddress,
         items: mappedItems,
         quantity: totalQty,
         price: unitPrice,
@@ -171,17 +177,27 @@ router.post('/', async (req: Request, res: Response) => {
 
       await newBill.save();
 
-      // Optionally update customer's balance and lastBillNo if customer exists
+      // Update customer's balance and lastBillNo in MongoDB Atlas
+      let targetCustomer = null;
       if (customerId && customerId.match(/^[0-9a-fA-F]{24}$/)) {
-        await Customer.findByIdAndUpdate(customerId, {
-          balance: computedFinalBalance,
-          lastBillNo: Number(billNoStr) || 0
-        }).catch(() => {});
-      } else if (customerName) {
-        await Customer.findOneAndUpdate(
-          { name: String(customerName).trim() },
-          { balance: computedFinalBalance, lastBillNo: Number(billNoStr) || 0 }
-        ).catch(() => {});
+        targetCustomer = await Customer.findById(customerId);
+      }
+      if (!targetCustomer) {
+        targetCustomer = await Customer.findOne({
+          $or: [
+            { name: cleanCustomerName },
+            { name: pureCustomerName }
+          ]
+        });
+      }
+      if (targetCustomer) {
+        targetCustomer.balance = computedFinalBalance;
+        const currentLastBill = Number(targetCustomer.lastBillNo) || 0;
+        const thisBillNo = Number(billNoStr) || 0;
+        if (thisBillNo > currentLastBill) {
+          targetCustomer.lastBillNo = thisBillNo;
+        }
+        await targetCustomer.save().catch(() => {});
       }
 
       return res.status(201).json(newBill);

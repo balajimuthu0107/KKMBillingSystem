@@ -208,7 +208,7 @@ export const saveLocalCustomers = (customers: CustomerData[]) => {
 
 export const getCustomers = async (): Promise<CustomerData[]> => {
   try {
-    const res = await withTimeout(fetch(`${API_BASE_URL}/customers`), 8000);
+    const res = await withTimeout(fetch(`${getApiBaseUrl()}/customers`), 8000);
     if (res.ok) {
       const data = await res.json();
       if (Array.isArray(data) && data.length > 0) {
@@ -239,7 +239,7 @@ export const getCustomers = async (): Promise<CustomerData[]> => {
 
 export const createCustomer = async (customer: CustomerData): Promise<CustomerData> => {
   try {
-    const res = await fetch(`${API_BASE_URL}/customers`, {
+    const res = await fetch(`${getApiBaseUrl()}/customers`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -276,7 +276,7 @@ export const createCustomer = async (customer: CustomerData): Promise<CustomerDa
 
 export const updateCustomer = async (id: number | string, customer: CustomerData): Promise<CustomerData> => {
   try {
-    const endpoint = id ? `${API_BASE_URL}/customers/${encodeURIComponent(id)}` : `${API_BASE_URL}/customers`;
+    const endpoint = id ? `${getApiBaseUrl()}/customers/${encodeURIComponent(id)}` : `${getApiBaseUrl()}/customers`;
     const res = await fetch(endpoint, {
       method: id ? 'PUT' : 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -327,7 +327,7 @@ export const updateCustomer = async (id: number | string, customer: CustomerData
 
 export const deleteCustomer = async (id: number | string): Promise<void> => {
   try {
-    await fetch(`${API_BASE_URL}/customers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    await fetch(`${getApiBaseUrl()}/customers/${encodeURIComponent(id)}`, { method: 'DELETE' });
   } catch {
     // ignore
   }
@@ -343,7 +343,7 @@ export const deleteCustomer = async (id: number | string): Promise<void> => {
 
 export const getBills = async (): Promise<SavedBill[]> => {
   try {
-    const res = await withTimeout(fetch(`${API_BASE_URL}/bills`), 8000);
+    const res = await withTimeout(fetch(`${getApiBaseUrl()}/bills`), 8000);
     if (res.ok) {
       const data = await res.json();
       if (Array.isArray(data)) {
@@ -471,7 +471,7 @@ export const createBill = async (bill: SavedBill): Promise<SavedBill> => {
   };
 
   try {
-    const res = await fetch(`${API_BASE_URL}/bills`, {
+    const res = await fetch(`${getApiBaseUrl()}/bills`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload)
@@ -483,9 +483,14 @@ export const createBill = async (bill: SavedBill): Promise<SavedBill> => {
         id: data.id || data._id || savedBill.id,
         billNo: String(data.billNo || savedBill.billNo)
       };
+    } else {
+      const errText = await res.text();
+      console.error('[API] createBill failed on backend:', res.status, errText);
+      throw new Error(`Server returned error ${res.status}: ${errText}`);
     }
-  } catch (err) {
-    console.warn('[API] createBill saved locally (backend offline):', err);
+  } catch (err: any) {
+    console.error('[API] createBill error:', err);
+    throw err;
   }
 
   // Always update local storage
@@ -498,7 +503,7 @@ export const deleteBill = async (id?: number | string, billNo?: string, billDeta
   const targetId = id ? String(id) : (billNo ? String(billNo) : '');
   if (targetId) {
     try {
-      await fetch(`${API_BASE_URL}/bills/${encodeURIComponent(targetId)}`, {
+      await fetch(`${getApiBaseUrl()}/bills/${encodeURIComponent(targetId)}`, {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
