@@ -36,6 +36,7 @@ test_firestore.mjs
 *.mjs
 check_db.ts
 test_db.ts
+inspect_db.ts
 seed_bills.ts
 api/
 
