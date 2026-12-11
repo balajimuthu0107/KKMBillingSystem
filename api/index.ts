@@ -12,7 +12,9 @@ async function connectDB(): Promise<void> {
     isConnected = true;
     return;
   }
-  const uri = process.env.MONGODB_URI || process.env.MONGO_URI;
+  const uri = process.env.MONGODB_URI
+    || process.env.MONGO_URI
+    || 'mongodb+srv://balajimuthu0107_db_user:u7UzjZl9Urn7FTvv@cluster0.wtfisrt.mongodb.net/billing?retryWrites=true&w=majority';
   if (!uri) {
     console.warn('[MongoDB Atlas] No MONGODB_URI found in serverless environment.');
     return;
@@ -166,6 +168,88 @@ app.post(['/api/bills', '/bills'], async (req: Request, res: Response) => {
     }
 
     return res.status(201).json(newBill);
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
+});
+
+app.post(['/api/bills/receive-payment', '/bills/receive-payment'], async (req: Request, res: Response) => {
+  try {
+    const { customerId = '', customerName = '', amount } = req.body || {};
+    const payAmt = Number(amount) || 0;
+    if (payAmt <= 0) {
+      return res.status(400).json({ error: 'Valid payment amount greater than 0 is required' });
+    }
+
+    const cleanName = String(customerName || '').trim();
+    const pureName = cleanName.split(' - ')[0].trim();
+
+    let targetCustomer: any = null;
+    if (customerId && String(customerId).match(/^[0-9a-fA-F]{24}$/)) {
+      targetCustomer = await Customer.findById(customerId);
+    }
+    if (!targetCustomer && cleanName) {
+      targetCustomer = await Customer.findOne({ $or: [{ name: cleanName }, { name: pureName }] });
+    }
+
+    const billMatchOr: any[] = [];
+    if (customerId) billMatchOr.push({ customerId: String(customerId) });
+    if (targetCustomer?._id) billMatchOr.push({ customerId: targetCustomer._id.toString() });
+    if (cleanName) billMatchOr.push({ customerName: cleanName });
+    if (pureName && pureName !== cleanName) billMatchOr.push({ customerName: pureName });
+
+    const customerBills = billMatchOr.length > 0
+      ? await Bill.find({ $or: billMatchOr }).sort({ createdAt: -1 })
+      : [];
+
+    customerBills.sort((a: any, b: any) => {
+      const tA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+      const tB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+      if (tA !== tB) return tB - tA;
+      return (Number(b.billNo) || 0) - (Number(a.billNo) || 0);
+    });
+
+    const lastBill: any = customerBills[0] || null;
+    if (lastBill) {
+      const currentBal = Math.max(0, Number(lastBill.finalBalance) || 0);
+      const newBal = Math.max(0, currentBal - payAmt);
+      const updatedAdv = (Number(lastBill.advance) || 0) + payAmt;
+
+      lastBill.advance = updatedAdv;
+      lastBill.receipt = updatedAdv;
+      lastBill.finalBalance = newBal;
+      await lastBill.save();
+
+      if (targetCustomer) {
+        targetCustomer.balance = newBal;
+        await targetCustomer.save();
+      }
+
+      return res.json({
+        success: true,
+        previousBalance: currentBal,
+        amountReceived: payAmt,
+        newBalance: newBal,
+        updatedBill: lastBill,
+        customer: targetCustomer
+      });
+    }
+
+    const currentBal = Math.max(0, Number(targetCustomer?.balance) || 0);
+    const newBal = Math.max(0, currentBal - payAmt);
+    if (targetCustomer) {
+      targetCustomer.balance = newBal;
+      await targetCustomer.save();
+    }
+
+    return res.json({
+      success: true,
+      previousBalance: currentBal,
+      amountReceived: payAmt,
+      newBalance: newBal,
+      updatedBill: null,
+      customer: targetCustomer
+    });
   } catch (err: any) {
     return res.status(500).json({ error: err.message });
   }

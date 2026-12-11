@@ -230,6 +230,137 @@ router.post('/', async (req: Request, res: Response) => {
   }
 });
 
+// POST receive payment against customer's last bill balance
+router.post('/receive-payment', async (req: Request, res: Response) => {
+  try {
+    await connectDB();
+    const { customerId = '', customerName = '', amount } = req.body || {};
+    const payAmt = Number(amount) || 0;
+
+    if (payAmt <= 0) {
+      return res.status(400).json({ error: 'Valid payment amount greater than 0 is required' });
+    }
+
+    const cleanName = String(customerName || '').trim();
+    const pureName = cleanName.split(' - ')[0].trim();
+
+    if (isDbConnected()) {
+      let targetCustomer = null;
+      if (customerId && String(customerId).match(/^[0-9a-fA-F]{24}$/)) {
+        targetCustomer = await Customer.findById(customerId);
+      }
+      if (!targetCustomer && cleanName) {
+        targetCustomer = await Customer.findOne({
+          $or: [{ name: cleanName }, { name: pureName }]
+        });
+      }
+
+      const billMatchOr: any[] = [];
+      if (customerId) {
+        billMatchOr.push({ customerId: String(customerId) });
+      }
+      if (targetCustomer?._id) {
+        billMatchOr.push({ customerId: targetCustomer._id.toString() });
+      }
+      if (cleanName) {
+        billMatchOr.push({ customerName: cleanName });
+      }
+      if (pureName && pureName !== cleanName) {
+        billMatchOr.push({ customerName: pureName });
+      }
+
+      const customerBills = billMatchOr.length > 0
+        ? await Bill.find({ $or: billMatchOr }).sort({ createdAt: -1 })
+        : [];
+
+      // Pick the latest bill (newest createdAt, tie-break by highest numeric billNo)
+      customerBills.sort((a, b) => {
+        const tA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+        const tB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+        if (tA !== tB) return tB - tA;
+        return (Number(b.billNo) || 0) - (Number(a.billNo) || 0);
+      });
+
+      const lastBill = customerBills[0] || null;
+
+      if (lastBill) {
+        const currentBal = Math.max(0, Number(lastBill.finalBalance) || 0);
+        const newBal = Math.max(0, currentBal - payAmt);
+        const updatedAdv = (Number(lastBill.advance) || 0) + payAmt;
+
+        lastBill.advance = updatedAdv;
+        lastBill.receipt = updatedAdv;
+        lastBill.finalBalance = newBal;
+        await lastBill.save();
+
+        if (targetCustomer) {
+          targetCustomer.balance = newBal;
+          await targetCustomer.save();
+        }
+
+        return res.json({
+          success: true,
+          previousBalance: currentBal,
+          amountReceived: payAmt,
+          newBalance: newBal,
+          updatedBill: lastBill,
+          customer: targetCustomer
+        });
+      }
+
+      // No bills exist for this customer; update customer balance directly if present
+      const currentBal = Math.max(0, Number(targetCustomer?.balance) || 0);
+      const newBal = Math.max(0, currentBal - payAmt);
+      if (targetCustomer) {
+        targetCustomer.balance = newBal;
+        await targetCustomer.save();
+      }
+
+      return res.json({
+        success: true,
+        previousBalance: currentBal,
+        amountReceived: payAmt,
+        newBalance: newBal,
+        updatedBill: null,
+        customer: targetCustomer
+      });
+    }
+
+    // Memory fallback
+    const matchedBills = memoryBills
+      .filter(b => (customerId && b.customerId === String(customerId)) || (pureName && b.customerName.trim() === pureName))
+      .sort((a, b) => (Number(b.billNo) || 0) - (Number(a.billNo) || 0));
+    const lastMemBill = matchedBills[0] || null;
+    if (lastMemBill) {
+      const currentBal = Math.max(0, Number(lastMemBill.finalBalance) || 0);
+      const newBal = Math.max(0, currentBal - payAmt);
+      lastMemBill.advance = (Number(lastMemBill.advance) || 0) + payAmt;
+      lastMemBill.receipt = lastMemBill.advance;
+      lastMemBill.finalBalance = newBal;
+      return res.json({
+        success: true,
+        previousBalance: currentBal,
+        amountReceived: payAmt,
+        newBalance: newBal,
+        updatedBill: lastMemBill,
+        customer: null
+      });
+    }
+
+    return res.json({
+      success: true,
+      previousBalance: 0,
+      amountReceived: payAmt,
+      newBalance: 0,
+      updatedBill: null,
+      customer: null
+    });
+  } catch (err: any) {
+    console.error('Error in POST /api/bills/receive-payment:', err);
+    return res.status(500).json({ error: err.message });
+  }
+});
+
 // DELETE bill
 router.delete('/:id', async (req: Request, res: Response) => {
   try {
@@ -253,6 +384,31 @@ router.delete('/:id', async (req: Request, res: Response) => {
       if (!deleted && id) {
         deleted = await Bill.findOneAndDelete({ billNo: id });
       }
+
+      // Sync customer balance to their remaining last bill (or 0 if no bills left)
+      const custId = deleted?.customerId;
+      const custName = deleted?.customerName || (customerName ? String(customerName).trim() : '');
+      if (deleted && (custId || custName)) {
+        const remainingOr: any[] = [];
+        if (custId) remainingOr.push({ customerId: String(custId) });
+        if (custName) remainingOr.push({ customerName: custName });
+        const remaining = await Bill.find({ $or: remainingOr }).sort({ createdAt: -1 });
+        remaining.sort((a, b) => {
+          const tA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+          const tB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+          if (tA !== tB) return tB - tA;
+          return (Number(b.billNo) || 0) - (Number(a.billNo) || 0);
+        });
+        const newLast = remaining[0];
+        const nextBal = newLast ? Math.max(0, Number(newLast.finalBalance) || 0) : 0;
+        const nextBillNo = newLast ? (Number(newLast.billNo) || 0) : 0;
+        if (custId && String(custId).match(/^[0-9a-fA-F]{24}$/)) {
+          await Customer.findByIdAndUpdate(custId, { balance: nextBal, lastBillNo: nextBillNo }).catch(() => {});
+        } else if (custName) {
+          await Customer.findOneAndUpdate({ name: custName }, { balance: nextBal, lastBillNo: nextBillNo }).catch(() => {});
+        }
+      }
+
       return res.json({ message: 'Bill deleted successfully', deleted });
     }
 

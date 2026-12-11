@@ -1,7 +1,7 @@
 import { useState, useRef, useEffect } from 'react';
 import html2canvas from 'html2canvas';
 import logoImg from './assets/seafoodz.jpeg';
-import { getCustomers, getBills, createBill, createCustomer, updateCustomer, deleteBill, formatDisplayDate, formatDateToDMY, formatDateToYMD, DEFAULT_INITIAL_CUSTOMERS, getLocalCustomers } from './api';
+import { getCustomers, getBills, createBill, createCustomer, deleteBill, receivePayment, formatDisplayDate, formatDateToDMY, formatDateToYMD, DEFAULT_INITIAL_CUSTOMERS, getLocalCustomers } from './api';
 import type { CustomerData, SavedBill, BillItem } from './api';
 
 
@@ -67,20 +67,41 @@ function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const sortBillsNewestFirst = (a: SavedBill, b: SavedBill) => {
+    const timeA = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+    const timeB = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+    if (timeA !== timeB) return timeB - timeA;
+    return (Number(b.billNo) || 0) - (Number(a.billNo) || 0);
+  };
+
+  const getCustomerBills = (customer: CustomerData, billsList: SavedBill[]) => {
+    const custId = customer.id !== undefined ? String(customer.id) : '';
+    const cName = (customer.name || '').trim().toLowerCase();
+    const cAddr = (customer.address || '').trim().toLowerCase();
+    return billsList.filter(b => {
+      if (custId && b.customerId && String(b.customerId) === custId) return true;
+      const bName = (b.customerName || '').trim().toLowerCase();
+      if (cName && bName === cName) {
+        const bAddr = (b.address || '').trim().toLowerCase();
+        return !cAddr || !bAddr || bAddr === cAddr;
+      }
+      return false;
+    });
+  };
+
   const fetchData = async (showLoading = true) => {
     try {
       if (showLoading) setLoading(true);
 
+      let customerMap: Record<string, CustomerData> = {};
       try {
         const customersData = await getCustomers();
         if (Array.isArray(customersData) && customersData.length > 0) {
-          const customerMap: Record<string, CustomerData> = {};
           customersData.forEach(c => {
             if (c && c.name && c.id !== undefined) {
               customerMap[String(c.id)] = { ...c };
             }
           });
-          setSavedCustomers(customerMap);
         }
       } catch (custErr) {
         console.warn('Customer load fallback:', custErr);
@@ -90,30 +111,23 @@ function App() {
         const billsData = await getBills();
         if (Array.isArray(billsData)) {
           setSavedBills(billsData);
-          if (billsData.length > 0) {
-            const sortedBills = [...billsData].sort((a, b) => (Number(a.billNo) || 0) - (Number(b.billNo) || 0));
-            setSavedCustomers(prev => {
-              const updated = { ...prev };
-              sortedBills.forEach(b => {
-                const customer = b.customerId ? updated[b.customerId] : undefined;
-                const matchByName = Object.values(updated).find(c =>
-                  c && c.name && b.customerName &&
-                  c.name.trim().toLowerCase() === b.customerName.trim().toLowerCase()
-                );
-                const target = customer || matchByName;
-                if (target) {
-                  // If target already has an explicit balance from Customer model, keep it; otherwise set from bill
-                  if ((target.balance === 0 || target.balance === undefined) && Number(b.finalBalance) > 0) {
-                    target.balance = Number(b.finalBalance) || 0;
-                  }
-                }
-              });
-              return updated;
+          if (Object.keys(customerMap).length > 0) {
+            Object.values(customerMap).forEach(target => {
+              const custBills = getCustomerBills(target, billsData).sort(sortBillsNewestFirst);
+              if (custBills.length > 0) {
+                const lastBill = custBills[0];
+                target.balance = Math.max(0, Number(lastBill.finalBalance) || 0);
+                target.lastBillNo = Math.max(Number(target.lastBillNo) || 0, Number(lastBill.billNo) || 0);
+              }
             });
           }
         }
       } catch (billsErr) {
         console.warn('Bills load fallback:', billsErr);
+      }
+
+      if (Object.keys(customerMap).length > 0) {
+        setSavedCustomers(customerMap);
       }
     } catch (err: any) {
       console.warn('Initial data load warning:', err);
@@ -238,14 +252,35 @@ function App() {
 
     try {
       await deleteBill(bill.id, bill.billNo, bill);
-      setSavedBills(prev => prev.filter(b => {
+      const remainingBills = savedBills.filter(b => {
         if (bill.id && b.id && String(b.id) === String(bill.id)) return false;
         const bKey = `${b.billNo}_${(b.customerName || '').trim()}_${b.totalAmount}_${b.date}`;
         const targetKey = `${bill.billNo}_${(bill.customerName || '').trim()}_${bill.totalAmount}_${bill.date}`;
         if (bKey === targetKey) return false;
         if (b === bill) return false;
         return true;
-      }));
+      });
+      setSavedBills(remainingBills);
+
+      // Sync customer's balance to their remaining last bill (or 0 if none left)
+      setSavedCustomers(prev => {
+        const updated = { ...prev };
+        Object.keys(updated).forEach(k => {
+          const c = updated[k];
+          if (!c) return;
+          const matchesId = bill.customerId && String(c.id) === String(bill.customerId);
+          const matchesName = bill.customerName && c.name.trim().toLowerCase() === bill.customerName.trim().toLowerCase();
+          if (matchesId || matchesName) {
+            const custBills = getCustomerBills(c, remainingBills).sort(sortBillsNewestFirst);
+            const nextBal = custBills.length > 0 ? Math.max(0, Number(custBills[0].finalBalance) || 0) : 0;
+            updated[k] = { ...c, balance: nextBal };
+            if (selectedCustomerId === k) {
+              setPrevBalance(nextBal > 0 ? String(nextBal) : '');
+            }
+          }
+        });
+        return updated;
+      });
     } catch (err: any) {
       alert('Error removing bill: ' + err.message);
     }
@@ -265,12 +300,10 @@ function App() {
     }
     setCustomerName(customer.name);
     setAddress(customer.address || '');
-    const effBal = (customer.balance !== undefined && customer.balance > 0)
-      ? customer.balance
-      : getEffectiveBalance(customerId);
+    const effBal = getEffectiveBalance(customerId);
     setPrevBalance(effBal > 0 ? String(effBal) : '');
 
-    const customerBills = savedBills.filter(b => b.customerId === customerId || (customer.name && b.customerName === customer.name));
+    const customerBills = getCustomerBills(customer, savedBills);
     const maxBillNo = customerBills.reduce((max, b) => Math.max(max, Number(b.billNo) || 0), Number(customer.lastBillNo) || 0);
     setBillNo(String(maxBillNo + 1));
   };
@@ -283,23 +316,14 @@ function App() {
 
     const matchedKey = Object.keys(savedCustomers).find(k => {
       const c = savedCustomers[k];
-      const nameMatch = c.name.trim() === trimmedName ||
-        (trimmedName.includes('SRS') && c.name.includes('SRS'));
+      const nameMatch = c.name.trim() === trimmedName;
       const addrMatch = !trimmedAddr || !c.address || c.address.trim() === trimmedAddr;
       return nameMatch && addrMatch;
     });
 
     if (matchedKey) {
       setSelectedCustomerId(matchedKey);
-      let bal = savedCustomers[matchedKey].balance;
-
-      const hasBillsForCustomer = savedBills.some(b => {
-        const bName = (b.customerName || '').trim();
-        const bAddr = (b.address || '').trim();
-        return (bName === trimmedName || (trimmedName.includes('SRS') && bName.includes('SRS'))) &&
-          (!bAddr || !trimmedAddr || bAddr === trimmedAddr);
-      });
-      const effBal = (bal && bal > 0) ? bal : (hasBillsForCustomer ? getEffectiveBalance(matchedKey) : 0);
+      const effBal = getEffectiveBalance(matchedKey);
       setPrevBalance(effBal > 0 ? String(effBal) : '');
     } else {
       setPrevBalance('');
@@ -479,60 +503,46 @@ function App() {
       return;
     }
 
-    const currentBalance = getEffectiveBalance(resolvedKey) || Number(customer.balance) || 0;
-    const newBalance = Math.max(0, currentBalance - payAmt);
+    const currentBalance = getEffectiveBalance(resolvedKey);
+    if (currentBalance <= 0) {
+      alert("This customer has no pending balance (Rs. 0).");
+      return;
+    }
 
     try {
-      const updatedCustomerData = {
-        ...customer,
-        balance: newBalance
-      };
+      const result = await receivePayment({
+        customerId: String(customer.id || resolvedKey),
+        customerName: customer.name,
+        amount: payAmt
+      });
 
-      const savedCust = await updateCustomer(customer.id || 0, updatedCustomerData);
-      if (savedCust?.id) {
-        updatedCustomerData.id = savedCust.id;
+      const newBalance = Math.max(0, Number(result.newBalance) || 0);
+
+      if (result.updatedBill) {
+        const upd = result.updatedBill;
+        const updId = String(upd.id || (upd as any)._id || '');
+        setSavedBills(prev => prev.map(b =>
+          String(b.id || '') === updId
+            ? { ...b, advance: upd.advance, receipt: upd.advance, finalBalance: upd.finalBalance }
+            : b
+        ));
       }
 
       const custKey = resolvedKey in savedCustomers ? resolvedKey : String(customer.id || resolvedKey);
-      const updatedCustomers = {
-        ...savedCustomers,
-        [custKey]: updatedCustomerData
-      };
-      setSavedCustomers(updatedCustomers);
+      setSavedCustomers(prev => ({
+        ...prev,
+        [custKey]: {
+          ...customer,
+          balance: newBalance
+        }
+      }));
 
-      // Create and save payment transaction receipt in MongoDB Atlas
-      const paymentReceiptBill: SavedBill = {
-        customerId: String(customer.id || resolvedKey),
-        billNo: `REC-${Date.now().toString().slice(-4)}`,
-        date: formatDateToDMY(getTodayDate()),
-        customerName: customer.name,
-        address: customer.address || '',
-        items: [
-          {
-            id: Date.now().toString(),
-            particulars: 'முந்தைய இருப்பு வரவு (Payment Received)',
-            quantity: '1',
-            qty: '1',
-            price: '0',
-            rate: '0',
-            amount: 0
-          }
-        ],
-        previousBalance: currentBalance,
-        advance: payAmt,
-        totalAmount: currentBalance,
-        finalBalance: newBalance
-      };
-
-      try {
-        const savedReceipt = await createBill(paymentReceiptBill);
-        setSavedBills(prev => [savedReceipt, ...prev]);
-      } catch (receiptErr) {
-        console.warn('Payment receipt bill creation:', receiptErr);
-      }
-
-      // If this customer is currently active on the bill form, sync their previous balance
-      if (selectedCustomerId === custKey || selectedCustomerId === resolvedKey) {
+      // If this customer is currently active on the bill form, update or clear their previous balance
+      const activeCustomer = selectedCustomerId ? savedCustomers[selectedCustomerId] : null;
+      const isSameActive = selectedCustomerId === custKey
+        || selectedCustomerId === resolvedKey
+        || (activeCustomer && activeCustomer.name.trim().toLowerCase() === customer.name.trim().toLowerCase());
+      if (isSameActive) {
         setPrevBalance(newBalance > 0 ? String(newBalance) : '');
       }
 
@@ -573,30 +583,15 @@ function App() {
       || Object.values(savedCustomers).find(c => c && (String(c.id) === customerKey || c.name === customerKey));
     if (!customer) return 0;
 
-    // 1. Check direct balance stored in customer profile (from MongoDB Atlas)
-    if (customer.balance !== undefined && Number(customer.balance) > 0) {
-      return Number(customer.balance);
+    // Always derive pending balance from the customer's LAST bill only when bills exist
+    const customerBills = getCustomerBills(customer, savedBills).sort(sortBillsNewestFirst);
+    if (customerBills.length > 0) {
+      return Math.max(0, Number(customerBills[0].finalBalance) || 0);
     }
 
-    // 2. Check saved bills for this customer
-    const customerId = String(customer.id || resolvedKey || customerKey);
-    const cName = (customer.name || '').trim().toLowerCase();
-    const customerBills = savedBills.filter(b => {
-      if (b.customerId && String(b.customerId) === customerId) return true;
-      if (b.customerName && b.customerName.trim().toLowerCase() === cName) return true;
-      if (cName.includes('srs') && (b.customerName || '').toLowerCase().includes('srs')) return true;
-      return false;
-    });
-
-    if (customerBills.length === 0) return Number(customer.balance) || 0;
-
-    const sortedBills = [...customerBills].sort((a, b) => (Number(b.billNo) || 0) - (Number(a.billNo) || 0));
-    const latestBillBalance = Number(sortedBills[0].finalBalance) || 0;
-
-    return latestBillBalance || Number(customer.balance) || 0;
+    // Fallback to customer profile balance only when no bills exist yet
+    return Math.max(0, Number(customer.balance) || 0);
   };
-
-  const selectedCustomer = savedCustomers[selectedCustomerId];
 
   return (
     <div className="container">
@@ -726,9 +721,9 @@ function App() {
                     ));
                 })()}
               </select>
-              {((Number(prevBalance) || 0) > 0 || (selectedCustomer && selectedCustomer.balance !== 0)) && (
+              {(Number(prevBalance) || 0) > 0 && (
                 <div style={{ marginTop: '10px', color: '#842029', fontWeight: 'bold', fontSize: '1.1em', padding: '10px', backgroundColor: '#f8d7da', border: '1px solid #f5c2c7', borderRadius: '5px' }}>
-                  ⚠️ This customer has a Previous Balance (முன் பாக்கி) of: Rs. {formatCurrency(Number(prevBalance) || selectedCustomer?.balance || 0)}
+                  ⚠️ This customer has a Previous Balance (முன் பாக்கி) of: Rs. {formatCurrency(Number(prevBalance) || 0)}
                 </div>
               )}
             </div>
@@ -945,9 +940,7 @@ function App() {
             {(() => {
               const resolvedKey = resolveCustomerKey(paymentCustomerKey) || paymentCustomerKey;
               if (!paymentCustomerKey) return null;
-              const effectiveBal = getEffectiveBalance(resolvedKey);
-              const custObj = savedCustomers[resolvedKey] || Object.values(savedCustomers).find(c => String(c.id) === resolvedKey || c.name === resolvedKey);
-              const displayBal = effectiveBal > 0 ? effectiveBal : (custObj?.balance || 0);
+              const displayBal = getEffectiveBalance(resolvedKey);
               return (
                 <div style={{ backgroundColor: displayBal > 0 ? '#fff3cd' : '#d1e7dd', padding: '12px', borderRadius: '6px', marginBottom: '1rem', border: `1px solid ${displayBal > 0 ? '#ffc107' : '#0f5132'}` }}>
                   <p style={{ margin: 0, color: displayBal > 0 ? '#856404' : '#0f5132', fontWeight: 'bold', fontSize: '1.05rem' }}>

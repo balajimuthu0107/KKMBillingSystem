@@ -535,3 +535,50 @@ export const deleteBill = async (id?: number | string, billNo?: string, billDeta
     return true;
   }));
 };
+
+export interface ReceivePaymentResponse {
+  success: boolean;
+  previousBalance: number;
+  amountReceived: number;
+  newBalance: number;
+  updatedBill: SavedBill | null;
+  customer: CustomerData | null;
+}
+
+export const receivePayment = async (params: {
+  customerId?: string;
+  customerName: string;
+  amount: number;
+}): Promise<ReceivePaymentResponse> => {
+  const res = await fetch(`${getApiBaseUrl()}/bills/receive-payment`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(params)
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Server returned error ${res.status}: ${errText}`);
+  }
+
+  const data: ReceivePaymentResponse = await res.json();
+
+  if (data.updatedBill) {
+    const updated = data.updatedBill;
+    const updId = String(updated.id || (updated as any)._id || '');
+    const currentBills = getLocalBills();
+    const mapped = currentBills.map(b =>
+      String(b.id || '') === updId
+        ? {
+            ...b,
+            advance: updated.advance,
+            receipt: updated.advance,
+            finalBalance: updated.finalBalance
+          }
+        : b
+    );
+    saveLocalBills(mapped);
+  }
+
+  return data;
+};
