@@ -24,7 +24,8 @@ export const DEFAULT_INITIAL_CUSTOMERS = [
   { name: "முருகன்", address: "வேட்டவலம்", balance: 0 },
   { name: "ராஜா", address: "கண்டாச்சிபுரம்", balance: 0 },
   { name: "விஜி", address: "விருத்தாச்சலம்", balance: 0 },
-  { name: "ஹரிதாஸ்", address: "வேட்டவலம்", balance: 0 }
+  { name: "ஹரிதாஸ்", address: "வேட்டவலம்", balance: 0 },
+  { name: "முரளி", address: "கண்டாச்சிபுரம்", balance: 0 }
 ];
 
 // Fallback in-memory customer storage
@@ -139,11 +140,21 @@ router.put('/:id', async (req: Request, res: Response) => {
       if (!updated && (name || updateFields.name)) {
         const queryName = (updateFields.name || String(name)).trim();
         const pureName = queryName.split(' - ')[0].trim();
-        updated = await Customer.findOneAndUpdate(
-          { $or: [{ name: queryName }, { name: pureName }] },
-          updateFields,
-          { new: true }
-        );
+        const queryAddress = updateFields.address !== undefined ? updateFields.address : (address ? String(address).trim() : '');
+        if (queryAddress) {
+          updated = await Customer.findOneAndUpdate(
+            { $or: [{ name: queryName, address: queryAddress }, { name: pureName, address: queryAddress }] },
+            updateFields,
+            { new: true }
+          );
+        }
+        if (!updated) {
+          updated = await Customer.findOneAndUpdate(
+            { $or: [{ name: queryName }, { name: pureName }] },
+            updateFields,
+            { new: true }
+          );
+        }
       }
       if (!updated) return res.status(404).json({ error: 'Customer not found' });
       return res.json(updated);

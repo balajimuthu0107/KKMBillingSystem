@@ -269,8 +269,10 @@ function App() {
           const c = updated[k];
           if (!c) return;
           const matchesId = bill.customerId && String(c.id) === String(bill.customerId);
-          const matchesName = bill.customerName && c.name.trim().toLowerCase() === bill.customerName.trim().toLowerCase();
-          if (matchesId || matchesName) {
+          const matchesNameAndAddr = !bill.customerId && bill.customerName
+            && c.name.trim().toLowerCase() === bill.customerName.trim().toLowerCase()
+            && (!bill.address || !c.address || c.address.trim().toLowerCase() === bill.address.trim().toLowerCase());
+          if (matchesId || matchesNameAndAddr) {
             const custBills = getCustomerBills(c, remainingBills).sort(sortBillsNewestFirst);
             const nextBal = custBills.length > 0 ? Math.max(0, Number(custBills[0].finalBalance) || 0) : 0;
             updated[k] = { ...c, balance: nextBal };
@@ -368,10 +370,12 @@ function App() {
 
     let customerId = selectedCustomerId;
     if (!customerId) {
-      const trimmedName = customerName.trim();
+      const trimmedName = customerName.trim().toLowerCase();
+      const trimmedAddr = address.trim().toLowerCase();
       const matchedKey = Object.keys(savedCustomers).find(k => {
         const c = savedCustomers[k];
-        return c.name.trim().toLowerCase() === trimmedName.toLowerCase();
+        return c.name.trim().toLowerCase() === trimmedName
+          && (!trimmedAddr || !c.address || c.address.trim().toLowerCase() === trimmedAddr);
       });
       if (matchedKey) {
         customerId = matchedKey;
@@ -513,6 +517,7 @@ function App() {
       const result = await receivePayment({
         customerId: String(customer.id || resolvedKey),
         customerName: customer.name,
+        address: customer.address || '',
         amount: payAmt
       });
 
@@ -541,7 +546,9 @@ function App() {
       const activeCustomer = selectedCustomerId ? savedCustomers[selectedCustomerId] : null;
       const isSameActive = selectedCustomerId === custKey
         || selectedCustomerId === resolvedKey
-        || (activeCustomer && activeCustomer.name.trim().toLowerCase() === customer.name.trim().toLowerCase());
+        || (activeCustomer
+          && activeCustomer.name.trim().toLowerCase() === customer.name.trim().toLowerCase()
+          && (activeCustomer.address || '').trim().toLowerCase() === (customer.address || '').trim().toLowerCase());
       if (isSameActive) {
         setPrevBalance(newBalance > 0 ? String(newBalance) : '');
       }
@@ -711,7 +718,7 @@ function App() {
                     .filter(c => c && c.name)
                     .sort((a, b) => `${a.name || ''} - ${a.address || ''}`.localeCompare(`${b.name || ''} - ${b.address || ''}`))
                     .filter(c => {
-                      const key = (c.name || '').trim().toLowerCase();
+                      const key = `${(c.name || '').trim().toLowerCase()}-${(c.address || '').trim().toLowerCase()}`;
                       if (seen.has(key)) return false;
                       seen.add(key);
                       return true;
@@ -925,7 +932,7 @@ function App() {
                     .filter(c => c && c.name)
                     .sort((a, b) => `${a.name || ''} - ${a.address || ''}`.localeCompare(`${b.name || ''} - ${b.address || ''}`))
                     .filter(c => {
-                      const key = (c.name || '').trim().toLowerCase();
+                      const key = `${(c.name || '').trim().toLowerCase()}-${(c.address || '').trim().toLowerCase()}`;
                       if (seen2.has(key)) return false;
                       seen2.add(key);
                       return true;

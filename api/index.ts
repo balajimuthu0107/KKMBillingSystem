@@ -161,8 +161,11 @@ app.post(['/api/bills', '/bills'], async (req: Request, res: Response) => {
         lastBillNo: Number(billData.billNo) || 0
       }).catch(() => {});
     } else if (billData.customerName) {
+      const cName = String(billData.customerName).trim();
+      const cAddr = String(billData.address || '').trim();
+      const filter = cAddr ? { name: cName, address: cAddr } : { name: cName };
       await Customer.findOneAndUpdate(
-        { name: String(billData.customerName).trim() },
+        filter,
         { balance: billData.finalBalance, lastBillNo: Number(billData.billNo) || 0 }
       ).catch(() => {});
     }
@@ -175,7 +178,7 @@ app.post(['/api/bills', '/bills'], async (req: Request, res: Response) => {
 
 app.post(['/api/bills/receive-payment', '/bills/receive-payment'], async (req: Request, res: Response) => {
   try {
-    const { customerId = '', customerName = '', amount } = req.body || {};
+    const { customerId = '', customerName = '', address = '', amount } = req.body || {};
     const payAmt = Number(amount) || 0;
     if (payAmt <= 0) {
       return res.status(400).json({ error: 'Valid payment amount greater than 0 is required' });
@@ -183,20 +186,26 @@ app.post(['/api/bills/receive-payment', '/bills/receive-payment'], async (req: R
 
     const cleanName = String(customerName || '').trim();
     const pureName = cleanName.split(' - ')[0].trim();
+    const cleanAddress = String(address || '').trim();
 
     let targetCustomer: any = null;
     if (customerId && String(customerId).match(/^[0-9a-fA-F]{24}$/)) {
       targetCustomer = await Customer.findById(customerId);
     }
     if (!targetCustomer && cleanName) {
-      targetCustomer = await Customer.findOne({ $or: [{ name: cleanName }, { name: pureName }] });
+      if (cleanAddress) {
+        targetCustomer = await Customer.findOne({ $or: [{ name: cleanName, address: cleanAddress }, { name: pureName, address: cleanAddress }] });
+      }
+      if (!targetCustomer) {
+        targetCustomer = await Customer.findOne({ $or: [{ name: cleanName }, { name: pureName }] });
+      }
     }
 
     const billMatchOr: any[] = [];
     if (customerId) billMatchOr.push({ customerId: String(customerId) });
     if (targetCustomer?._id) billMatchOr.push({ customerId: targetCustomer._id.toString() });
-    if (cleanName) billMatchOr.push({ customerName: cleanName });
-    if (pureName && pureName !== cleanName) billMatchOr.push({ customerName: pureName });
+    if (cleanName) billMatchOr.push(cleanAddress ? { customerName: cleanName, address: cleanAddress } : { customerName: cleanName });
+    if (pureName && pureName !== cleanName) billMatchOr.push(cleanAddress ? { customerName: pureName, address: cleanAddress } : { customerName: pureName });
 
     const customerBills = billMatchOr.length > 0
       ? await Bill.find({ $or: billMatchOr }).sort({ createdAt: -1 })

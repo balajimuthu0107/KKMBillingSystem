@@ -183,12 +183,22 @@ router.post('/', async (req: Request, res: Response) => {
         targetCustomer = await Customer.findById(customerId);
       }
       if (!targetCustomer) {
-        targetCustomer = await Customer.findOne({
-          $or: [
-            { name: cleanCustomerName },
-            { name: pureCustomerName }
-          ]
-        });
+        if (cleanAddress) {
+          targetCustomer = await Customer.findOne({
+            $or: [
+              { name: cleanCustomerName, address: cleanAddress },
+              { name: pureCustomerName, address: cleanAddress }
+            ]
+          });
+        }
+        if (!targetCustomer) {
+          targetCustomer = await Customer.findOne({
+            $or: [
+              { name: cleanCustomerName },
+              { name: pureCustomerName }
+            ]
+          });
+        }
       }
       if (targetCustomer) {
         targetCustomer.balance = computedFinalBalance;
@@ -234,7 +244,7 @@ router.post('/', async (req: Request, res: Response) => {
 router.post('/receive-payment', async (req: Request, res: Response) => {
   try {
     await connectDB();
-    const { customerId = '', customerName = '', amount } = req.body || {};
+    const { customerId = '', customerName = '', address = '', amount } = req.body || {};
     const payAmt = Number(amount) || 0;
 
     if (payAmt <= 0) {
@@ -243,6 +253,7 @@ router.post('/receive-payment', async (req: Request, res: Response) => {
 
     const cleanName = String(customerName || '').trim();
     const pureName = cleanName.split(' - ')[0].trim();
+    const cleanAddress = String(address || '').trim();
 
     if (isDbConnected()) {
       let targetCustomer = null;
@@ -250,9 +261,19 @@ router.post('/receive-payment', async (req: Request, res: Response) => {
         targetCustomer = await Customer.findById(customerId);
       }
       if (!targetCustomer && cleanName) {
-        targetCustomer = await Customer.findOne({
-          $or: [{ name: cleanName }, { name: pureName }]
-        });
+        if (cleanAddress) {
+          targetCustomer = await Customer.findOne({
+            $or: [
+              { name: cleanName, address: cleanAddress },
+              { name: pureName, address: cleanAddress }
+            ]
+          });
+        }
+        if (!targetCustomer) {
+          targetCustomer = await Customer.findOne({
+            $or: [{ name: cleanName }, { name: pureName }]
+          });
+        }
       }
 
       const billMatchOr: any[] = [];
@@ -263,10 +284,10 @@ router.post('/receive-payment', async (req: Request, res: Response) => {
         billMatchOr.push({ customerId: targetCustomer._id.toString() });
       }
       if (cleanName) {
-        billMatchOr.push({ customerName: cleanName });
+        billMatchOr.push(cleanAddress ? { customerName: cleanName, address: cleanAddress } : { customerName: cleanName });
       }
       if (pureName && pureName !== cleanName) {
-        billMatchOr.push({ customerName: pureName });
+        billMatchOr.push(cleanAddress ? { customerName: pureName, address: cleanAddress } : { customerName: pureName });
       }
 
       const customerBills = billMatchOr.length > 0

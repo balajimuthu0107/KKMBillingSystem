@@ -95,7 +95,7 @@ export const formatDisplayDate = (dateStr: string): string => {
   return formatDateToDMY(dateStr);
 };
 
-// Default initial customers list (Tamil & English) - 13 Unique Customers
+// Default initial customers list (Tamil & English) - 14 Customers
 export const DEFAULT_INITIAL_CUSTOMERS: CustomerData[] = [
   { id: 1, name: "Pachaippan", address: "KKM", balance: 0 },
   { id: 2, name: "SRS", address: "விழுப்புரம்", balance: 0 },
@@ -109,7 +109,8 @@ export const DEFAULT_INITIAL_CUSTOMERS: CustomerData[] = [
   { id: 10, name: "முருகன்", address: "வேட்டவலம்", balance: 0 },
   { id: 11, name: "ராஜா", address: "கண்டாச்சிபுரம்", balance: 0 },
   { id: 12, name: "விஜி", address: "விருத்தாச்சலம்", balance: 0 },
-  { id: 13, name: "ஹரிதாஸ்", address: "வேட்டவலம்", balance: 0 }
+  { id: 13, name: "ஹரிதாஸ்", address: "வேட்டவலம்", balance: 0 },
+  { id: 14, name: "முரளி", address: "கண்டாச்சிபுரம்", balance: 0 }
 ];
 
 // Network timeout helper
@@ -548,6 +549,7 @@ export interface ReceivePaymentResponse {
 export const receivePayment = async (params: {
   customerId?: string;
   customerName: string;
+  address?: string;
   amount: number;
 }): Promise<ReceivePaymentResponse> => {
   const res = await fetch(`${getApiBaseUrl()}/bills/receive-payment`, {
