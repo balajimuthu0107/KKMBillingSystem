@@ -21,7 +21,8 @@ const FISH_TYPES = [
   'பங்காஸ் (Pangas)',
   'கெண்டை (Kendai)',
   'நண்டு (Crab)',
-  'கொடுவா (Koduva)'
+  'கொடுவா (Koduva)',
+  'ஐஸ் (Ice)'
 
 ];
 
